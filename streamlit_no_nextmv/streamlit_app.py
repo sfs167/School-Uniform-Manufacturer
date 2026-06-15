@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hmac
+import os
 import sys
 import types
 from pathlib import Path
@@ -27,6 +29,47 @@ install_nextmv_stub()
 sys.path.insert(0, str(MODEL_DIR))
 
 from main import build_model, load_excel_data, model_summary, write_excel_solution  # noqa: E402
+
+
+def get_auth_credentials() -> tuple[str, str]:
+    try:
+        auth = st.secrets.get("auth", {})
+    except Exception:
+        auth = {}
+    username = str(auth.get("username") or os.getenv("APP_USERNAME", ""))
+    password = str(auth.get("password") or os.getenv("APP_PASSWORD", ""))
+    return username, password
+
+
+def require_login() -> None:
+    expected_username, expected_password = get_auth_credentials()
+    if not expected_username or not expected_password:
+        st.error("App login is not configured.")
+        st.code(
+            '[auth]\nusername = "your-username"\npassword = "your-password"',
+            language="toml",
+        )
+        st.stop()
+
+    if st.session_state.get("authenticated"):
+        return
+
+    st.title("SmartFactory Planner")
+    st.caption("Sign in to continue.")
+    with st.form("login_form"):
+        username = st.text_input("Username")
+        password = st.text_input("Password", type="password")
+        submitted = st.form_submit_button("Sign in", type="primary")
+
+    if submitted:
+        username_ok = hmac.compare_digest(username, expected_username)
+        password_ok = hmac.compare_digest(password, expected_password)
+        if username_ok and password_ok:
+            st.session_state.authenticated = True
+            st.rerun()
+        else:
+            st.error("Invalid username or password.")
+    st.stop()
 
 
 def inject_theme() -> None:
@@ -737,6 +780,7 @@ def render_dashboard(tables: dict[str, pd.DataFrame] | None, metrics: dict[str, 
 def main() -> None:
     st.set_page_config(page_title="SmartFactory Planner Local", layout="wide")
     inject_theme()
+    require_login()
 
     with st.sidebar:
         st.markdown(
@@ -749,6 +793,9 @@ def main() -> None:
             """,
             unsafe_allow_html=True,
         )
+        if st.button("Sign out", use_container_width=True):
+            st.session_state.authenticated = False
+            st.rerun()
         page = st.radio(
             "Navigation",
             ["Dashboard", "Input Data", "Schedule & Gantt", "Cash Flow", "Scenario Analysis", "Settings"],
