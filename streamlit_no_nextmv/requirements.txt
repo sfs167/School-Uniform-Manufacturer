@@ -1,0 +1,7 @@
+streamlit
+altair
+pandas
+numpy
+pyomo
+highspy
+openpyxl
