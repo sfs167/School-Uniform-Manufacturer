@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartFactory Planner</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <section class="sidebar-hero">
+      <div class="brand-row">
+        <div class="brand-mark">SF</div>
+        <div>
+          <div class="brand-title">SmartFactory</div>
+          <div class="brand-title">Planner</div>
+        </div>
+      </div>
+      <p>Cash-aware production planning for order timing, contractor capacity, and delivery commitments.</p>
+    </section>
+
+    <section class="side-panel">
+      <label>Scenario</label>
+      <select id="scenario">
+        <option value="baseline">Baseline plan</option>
+      </select>
+      <small id="scenarioDescription">Bundled operating plan.</small>
+    </section>
+
+    <section class="side-panel">
+      <label>Workspace</label>
+      <div class="side-nav">
+        <button id="dashboardNav" class="side-nav-btn active" type="button">Dashboard</button>
+        <button id="inputNav" class="side-nav-btn" type="button">Input Data</button>
+      </div>
+    </section>
+
+    <section class="side-panel">
+      <label>Workbook</label>
+      <label class="file-picker">
+        <input id="workbook" type="file" accept=".xlsx">
+        <span class="file-icon">↥</span>
+        <span>
+          <strong id="workbookName">Choose Excel workbook</strong>
+          <small>or use bundled default input</small>
+        </span>
+      </label>
+      <small>Upload an Excel workbook or use the bundled default file.</small>
+    </section>
+
+    <section class="side-panel">
+      <label>Opening cash <span>Rs</span></label>
+      <input id="openingCash" type="number" value="5600000" min="0" step="100000">
+
+      <label>Planning horizon <span>weeks</span></label>
+      <input id="planningHorizon" type="number" value="34" min="1" max="104" step="1">
+      <small id="defaultHint">Default horizon is based on max due + grace.</small>
+    </section>
+
+    <button id="runBtn" class="run-btn">Run Optimization</button>
+    <button id="exportExcelBtn" class="export-btn" disabled>Export Excel Results</button>
+    <div id="runStatus" class="status-card">Ready to optimize</div>
+  </aside>
+
+  <main class="main">
+    <header class="hero">
+      <div>
+        <div class="kicker">Operations Studio</div>
+        <h1>Production Planning & Cash Flow Optimizer</h1>
+        <p>Prioritize customer commitments, material timing, production readiness, dispatch, and cash decisions from one planning workspace.</p>
+      </div>
+      <div class="hero-chip">Local Solver</div>
+    </header>
+
+    <section id="welcome" class="welcome">
+      <div class="kicker">SmartFactory Planner</div>
+      <h2>Plan production, cash, and delivery commitments in one run</h2>
+      <p>Use the default workbook or upload your latest Excel file, adjust high-level inputs, and run the optimizer to inspect schedules, order status, and cash movement.</p>
+      <div class="welcome-grid">
+        <div><strong>Review inputs</strong><span>Orders, due weeks, grace, product timings, cash receipts, and priority groups.</span></div>
+        <div><strong>Run local optimization</strong><span>Uses the existing Pyomo/HiGHS model without Nextmv credentials.</span></div>
+        <div><strong>Inspect decisions</strong><span>Scrollable charts, clear legends, and status-colored tables for quick review.</span></div>
+      </div>
+    </section>
+
+    <section id="inputPage" class="input-page hidden">
+      <div class="two-col wide-left">
+        <article class="panel">
+          <div class="panel-title-row">
+            <div>
+              <h3>Workbook Input Editor</h3>
+              <p>Edit the model input sheets. Select a row to review linked values before running optimization.</p>
+            </div>
+            <div class="editor-actions">
+              <select id="sheetSelector"></select>
+              <button id="addRowBtn" class="ghost-btn">Add row</button>
+              <button id="deleteRowBtn" class="ghost-btn danger">Delete selected</button>
+            </div>
+          </div>
+          <div id="inputEditor" class="table-scroll editor-table"></div>
+        </article>
+        <article class="panel">
+          <h3>Input Review</h3>
+          <p>Linked fields for the selected row. Red items need confirmation or a value before solving.</p>
+          <div id="relatedValues" class="related-values"></div>
+        </article>
+      </div>
+    </section>
+
+    <section id="dashboard" class="dashboard hidden">
+      <section class="kpi-grid">
+        <article class="kpi"><div class="icon">◷</div><span>Total Delay</span><strong id="kpiDelay">0</strong><small>weeks</small></article>
+        <article class="kpi"><div class="icon">₹</div><span>Ending Cash</span><strong id="kpiCash">0</strong><small>Rs at horizon</small></article>
+        <article class="kpi"><div class="icon">▣</div><span>Orders Completed</span><strong id="kpiOrders">0 / 0</strong><small id="kpiOnTime">0 on time</small></article>
+        <article class="kpi"><div class="icon">↘</div><span>Avg. Delay / Order</span><strong id="kpiAvgDelay">0</strong><small>weeks</small></article>
+        <article class="kpi"><div class="icon">⇅</div><span>Max Cash Out</span><strong id="kpiCashOut">0</strong><small>Rs weekly peak</small></article>
+        <article class="kpi"><div class="icon">&#8377;</div><span>Funding Required</span><strong id="kpiBorrowing">0</strong><small id="kpiBorrowingNote">no financing required</small></article>
+      </section>
+
+      <section class="filter-bar">
+        <div>
+          <label>Client</label>
+          <select id="clientFilter"><option value="">All clients</option></select>
+        </div>
+        <div>
+          <label>Product</label>
+          <select id="productFilter"><option value="">All products</option></select>
+        </div>
+        <div>
+          <label>Timeline</label>
+          <div class="range-row">
+            <input id="timelineStart" type="number" min="0" value="0">
+            <span>to</span>
+            <input id="timelineEnd" type="number" min="1" value="34">
+          </div>
+        </div>
+        <button id="clearSelection" class="ghost-btn">Clear focus</button>
+      </section>
+
+      <nav class="tabs">
+        <button class="tab active" data-tab="overview">Overview</button>
+        <button class="tab" data-tab="schedule">Production Schedule</button>
+        <button class="tab" data-tab="orders">Orders</button>
+        <button class="tab" data-tab="cash">Cash Flow</button>
+      </nav>
+
+      <section id="overview" class="tab-panel active">
+        <div class="two-col">
+          <article class="panel">
+            <h3>Order Status Mix</h3>
+            <p>On-time, slight-delay, and delayed order count.</p>
+            <canvas id="statusChart"></canvas>
+            <div id="statusTable" class="mini-table"></div>
+          </article>
+          <article class="panel">
+            <h3>Cash Overview</h3>
+            <p>Total incoming cash, outgoing cash, pending cash, borrowing, and ending balance.</p>
+            <canvas id="cashOverviewChart"></canvas>
+            <div id="cashOverviewTable" class="mini-table"></div>
+          </article>
+        </div>
+      </section>
+
+      <section id="schedule" class="tab-panel">
+        <div class="two-col wide-left">
+          <article class="panel">
+            <h3>Production Schedule</h3>
+            <p>Material, production, dispatch, and delivery completion timeline.</p>
+            <div id="gantt" class="gantt-scroll"></div>
+          </article>
+          <article class="panel">
+            <h3>Schedule Table</h3>
+            <p>Rows are shaded by stage.</p>
+            <div id="scheduleTable" class="table-scroll"></div>
+          </article>
+        </div>
+      </section>
+
+      <section id="orders" class="tab-panel">
+        <article class="panel">
+          <h3>Due + Grace vs Delivery Completion</h3>
+          <p>Allowed window, delivery completion marker, and delay by order.</p>
+          <div id="dueChart" class="timeline-scroll"></div>
+        </article>
+        <article class="panel">
+          <h3>Order Summary</h3>
+          <p>Status-colored client and product order details.</p>
+          <div id="ordersTable" class="table-scroll"></div>
+        </article>
+      </section>
+
+      <section id="cash" class="tab-panel">
+        <div class="two-col wide-left">
+          <article class="panel">
+            <h3>Cash Flow Over Time</h3>
+            <p>Weekly balance, costs, immediate completion cash, and delayed receipts received within the horizon.</p>
+            <canvas id="cashFlowChart"></canvas>
+          </article>
+          <article class="panel">
+            <h3>Cash Details</h3>
+            <p>Weekly cash table.</p>
+            <div id="cashTable" class="table-scroll"></div>
+          </article>
+        </div>
+        <article class="panel">
+          <h3>Future Receivables</h3>
+          <p>Delayed customer balances remain listed at their expected receipt week, including receipts outside the production horizon.</p>
+          <div id="futureReceiptsTable" class="table-scroll"></div>
+        </article>
+      </section>
+    </section>
+  </main>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
